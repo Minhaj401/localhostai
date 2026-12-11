@@ -16,6 +16,7 @@ import '../../widgets/reveal.dart';
 import '../../widgets/status_dot.dart';
 import '../../widgets/terminal_window.dart';
 import '../connection/connection_controller.dart';
+import 'openai_api_card.dart';
 
 class ServerPage extends ConsumerWidget {
   const ServerPage({super.key});
@@ -222,6 +223,10 @@ class ServerPage extends ConsumerWidget {
                                 ? StatusTone.accent
                                 : StatusTone.danger),
                       ],
+                      const SizedBox(height: S.x6),
+                      OpenAiApiCard(
+                          endpoint: node.endpoint,
+                          info: node.connected ? node.info : null),
                       const SizedBox(height: 24),
                       AppCard(
                           child: Column(

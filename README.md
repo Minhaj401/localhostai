@@ -12,7 +12,7 @@
 
 <p align="center">
   <a href="https://github.com/Minhaj401/localhostai/actions/workflows/ci.yml"><img src="https://img.shields.io/badge/checks-Rust%20%2B%20Flutter-5CF26A" alt="Rust and Flutter checks"></a>
-  <a href="https://github.com/Minhaj401/localhostai/releases"><img src="https://img.shields.io/badge/release-v0.3.4-5CF26A" alt="Release v0.3.4"></a>
+  <a href="https://github.com/Minhaj401/localhostai/releases"><img src="https://img.shields.io/badge/release-v0.3.5-5CF26A" alt="Release v0.3.5"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-5CF26A" alt="MIT license"></a>
   <a href="Cargo.toml"><img src="https://img.shields.io/badge/coordinator-Rust-DEA584" alt="Rust coordinator"></a>
   <a href="app"><img src="https://img.shields.io/badge/app-Flutter-54C5F8" alt="Flutter app"></a>
@@ -192,6 +192,7 @@ The retained `laptop-node/` Python prototype is a legacy reference. The normal p
 ## OpenAI-compatible API
 
 Point compatible clients at `http://<laptop>:8765/v1`. With pairing enabled, use the token supplied by the coordinator.
+In the Android app, open **Server → OpenAI-compatible API** to copy your coordinator's base URL. See the [Python quickstart](https://local-host-ai.vercel.app/#api) for a runnable example.
 
 ```bash
 curl http://localhost:8765/v1/chat/completions \
