@@ -43,6 +43,10 @@ pub struct CatalogRow {
     pub description: String,
     pub bytes: u64,
     pub license: String,
+    pub source_label: String,
+    pub source_url: Option<String>,
+    pub license_url: Option<String>,
+    pub license_note: Option<String>,
     pub installed: bool,
     pub recommended: bool,
     pub custom: bool,
@@ -56,6 +60,23 @@ impl CatalogRow {
             description: value["description"].as_str().unwrap_or("").to_string(),
             bytes: value["bytes"].as_u64().unwrap_or(0),
             license: value["license"].as_str().unwrap_or("").to_string(),
+            source_label: value["source_label"]
+                .as_str()
+                .map(String::from)
+                .or_else(|| {
+                    if value["custom"].as_bool() == Some(true) {
+                        value["description"].as_str().map(String::from)
+                    } else {
+                        reqwest::Url::parse(value["url"].as_str()?)
+                            .ok()?
+                            .host_str()
+                            .map(String::from)
+                    }
+                })
+                .unwrap_or_default(),
+            source_url: value["source_url"].as_str().map(String::from),
+            license_url: value["license_url"].as_str().map(String::from),
+            license_note: value["license_note"].as_str().map(String::from),
             installed: value["installed"].as_bool().unwrap_or(false),
             recommended: value["recommended"].as_bool().unwrap_or(false),
             custom: value["custom"].as_bool().unwrap_or(false),
@@ -520,6 +541,7 @@ impl App {
                 !self.setup_busy && !self.operation_busy && !self.cluster_starting,
             ) {
                 BrowserAction::None => Action::None,
+                BrowserAction::OpenLink(url) => Action::OpenModelLink(url),
                 BrowserAction::Search { request_id, query } => Action::Browse { request_id, query },
                 BrowserAction::Download { source, name } => {
                     self.overlay = Overlay::Activity;
@@ -615,6 +637,26 @@ impl App {
             KeyCode::Char('b') | KeyCode::Char('B') if self.overlay == Overlay::ModelPicker => {
                 self.overlay = Overlay::ModelBrowser;
                 self.browser.editing = true;
+            }
+            KeyCode::Char('l' | 'L' | 's' | 'S')
+                if self.overlay == Overlay::ModelPicker
+                    && !key
+                        .modifiers
+                        .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
+            {
+                if let Some(model) = self
+                    .selected_model_id()
+                    .and_then(|id| self.catalog_model(&id))
+                {
+                    let link = if matches!(key.code, KeyCode::Char('l' | 'L')) {
+                        &model.license_url
+                    } else {
+                        &model.source_url
+                    };
+                    if let Some(link) = link {
+                        return Action::OpenModelLink(link.clone());
+                    }
+                }
             }
             KeyCode::Down if self.overlay == Overlay::ModelPicker => {
                 self.selected_model = self
@@ -782,6 +824,7 @@ pub enum Action {
         ctx: u32,
     },
     InstallOnly(String),
+    OpenModelLink(String),
     Browse {
         request_id: u64,
         query: String,

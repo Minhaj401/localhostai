@@ -15,6 +15,7 @@ import '../../widgets/common.dart';
 import '../../widgets/reveal.dart';
 import '../../widgets/terminal_window.dart';
 import '../connection/connection_controller.dart';
+import 'model_download_details.dart';
 
 class ModelsPage extends ConsumerStatefulWidget {
   const ModelsPage({super.key});
@@ -269,6 +270,10 @@ class _ModelsPageState extends ConsumerState<ModelsPage> {
                 'Download this GGUF first. Its metadata will be checked before planning and loading.'),
             const SizedBox(height: 16),
           ],
+          if (model.catalog) ...[
+            ModelDownloadDetails(model.downloadInfo),
+            const SizedBox(height: 16),
+          ],
           PrimaryButton(
               label: node.operationBusy
                   ? 'Preparing model...'
@@ -317,10 +322,6 @@ class _ModelsPageState extends ConsumerState<ModelsPage> {
                       if (confirmed == true) await node.deleteModel(model);
                     },
             ),
-          ],
-          if (model.license.isNotEmpty) ...[
-            const SizedBox(height: 12),
-            Text(model.license, style: mono(12)),
           ],
         ]),
       );

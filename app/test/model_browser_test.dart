@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
@@ -76,6 +77,26 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Choose GGUF'));
       await tester.pumpAndSettle();
+      const channel = MethodChannel('localhostai/native');
+      final externalLinks = <String>[];
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        expect(call.method, 'openModelLink');
+        externalLinks.add((call.arguments as Map)['url'] as String);
+        return true;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      await tester.scrollUntilVisible(find.text('Read license'), 160,
+          scrollable: browserScroll);
+      await tester.ensureVisible(find.text('Read license'));
+      await tester.pumpAndSettle();
+      expect(find.text('Source: example/new-model'), findsOneWidget);
+      await tester.tap(find.text('Read license'));
+      await tester.pumpAndSettle();
+      expect(externalLinks, [AppFixture.customModel['license_url']]);
+      expect(fixture.requests.any((r) => r.url.path == '/managed/download'),
+          isFalse);
       await tester.scrollUntilVisible(find.text('Download GGUF'), 200,
           scrollable: browserScroll);
       await tester.pumpAndSettle();
@@ -91,6 +112,43 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     });
   }
+
+  testWidgets(
+      'a direct GGUF without terms identifies its source and unknown license',
+      (tester) async {
+    final fixture = AppFixture();
+    final node = (await tester.runAsync(fixture.createController))!;
+    fixture.intercept = (request) async => request.url.path == '/models/browse'
+        ? http.Response(
+            jsonEncode({
+              'models': [
+                {
+                  ...AppFixture.customModel,
+                  'description': 'example.com',
+                  'license': 'other',
+                  'license_url': null,
+                  'source_url': null,
+                  'source': {
+                    'kind': 'url',
+                    'url': 'https://example.com/model.gguf?key=private'
+                  },
+                }
+              ]
+            }),
+            200)
+        : fixture.respond(request);
+    await mount(tester, node, location: '/models/browse');
+    await tester.enterText(find.byKey(const ValueKey('model-hub-query')),
+        'https://example.com/model.gguf');
+    await tester.tap(find.text('Search models'));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.text('License unknown'), 160,
+        scrollable: find.byType(Scrollable).first);
+    expect(find.text('Source: example.com'), findsOneWidget);
+    expect(find.text('Read license'), findsNothing);
+    expect(find.textContaining('key=private'), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 
   testWidgets('editing a query ignores delayed results for the old search',
       (tester) async {

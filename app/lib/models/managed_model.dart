@@ -1,3 +1,5 @@
+import 'model_download_info.dart';
+
 class ManagedModel {
   const ManagedModel({
     required this.id,
@@ -7,7 +9,7 @@ class ManagedModel {
     this.description = '',
     this.layers = 0,
     this.parameters = 0,
-    this.license = '',
+    this.downloadInfo = const ModelDownloadInfo(),
     this.recommended = false,
     this.catalog = true,
     this.custom = false,
@@ -19,7 +21,7 @@ class ManagedModel {
   final int bytes;
   final int layers;
   final double parameters;
-  final String license;
+  final ModelDownloadInfo downloadInfo;
   final bool installed;
   final bool recommended;
   final bool catalog;
@@ -46,7 +48,10 @@ class ManagedModel {
         bytes: (json['bytes'] as num?)?.toInt() ?? 0,
         layers: (json['layers'] as num?)?.toInt() ?? 0,
         parameters: (json['params_b'] as num?)?.toDouble() ?? 0,
-        license: json['license'] as String? ?? '',
+        downloadInfo: ModelDownloadInfo.fromJson(json,
+            fallbackSource: json['custom'] == true
+                ? json['description'] as String? ?? ''
+                : Uri.tryParse(json['url'] as String? ?? '')?.host ?? ''),
         installed: json['installed'] == true,
         recommended: json['recommended'] == true,
         custom: json['custom'] == true,

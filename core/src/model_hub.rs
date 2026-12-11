@@ -14,6 +14,8 @@ use std::time::Duration;
 
 const MAX_CUSTOM_MODEL_BYTES: u64 = 128 * 1024 * 1024 * 1024;
 const MAX_CUSTOM_MODEL_FILES: usize = 1024;
+pub(crate) const QWEN_RESEARCH_NOTE: &str =
+    "Noncommercial research or evaluation only. Commercial use requires a separate license from Alibaba Cloud.";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
@@ -52,12 +54,30 @@ pub struct RemoteModel {
     pub description: String,
     pub bytes: u64,
     pub license: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub license_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub license_note: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_url: Option<String>,
     pub source: ModelSource,
     pub files: Vec<DownloadFile>,
 }
 
+#[derive(Clone, Default)]
+struct LicenseDetails {
+    label: String,
+    url: Option<String>,
+    note: Option<String>,
+}
+
 impl RemoteModel {
-    fn new(source: ModelSource, files: Vec<DownloadFile>, license: String) -> Result<Self> {
+    fn new(
+        source: ModelSource,
+        files: Vec<DownloadFile>,
+        license: LicenseDetails,
+        source_url: Option<String>,
+    ) -> Result<Self> {
         let first = files.first().context("no GGUF files found")?;
         let display_name = crate::gguf::split_name(&first.filename)
             .map(|(prefix, _, _)| prefix.to_string())
@@ -76,7 +96,10 @@ impl RemoteModel {
             bytes: files.iter().try_fold(0u64, |total, file| {
                 total.checked_add(file.bytes).context("model size overflow")
             })?,
-            license,
+            license: license.label,
+            license_url: license.url,
+            license_note: license.note,
+            source_url,
             source,
             files,
         };
@@ -283,7 +306,8 @@ impl ModelHub {
                         sha256: sha256.as_ref().map(|s| s.to_ascii_lowercase()),
                         validator,
                     }],
-                    String::new(),
+                    LicenseDetails::default(),
+                    None,
                 )
             }
         }
@@ -310,12 +334,14 @@ impl ModelHub {
         if revision.len() != 40 || !revision.bytes().all(|b| b.is_ascii_hexdigit()) {
             bail!("repository returned an invalid commit revision");
         }
-        let license = value["cardData"]["license"].as_str().unwrap_or("");
-        let mut groups: BTreeMap<String, Vec<DownloadFile>> = BTreeMap::new();
-        for sibling in value["siblings"]
+        let files = value["siblings"]
             .as_array()
-            .context("repository has no file list")?
-        {
+            .context("repository has no file list")?;
+        let license =
+            repository_license(&self.base, repository, revision, &value["cardData"], files);
+        let source_url = repository_page(&self.base, repository, revision, None).to_string();
+        let mut groups: BTreeMap<String, Vec<DownloadFile>> = BTreeMap::new();
+        for sibling in files {
             let Some(filename) = sibling["rfilename"].as_str() else {
                 continue;
             };
@@ -374,7 +400,12 @@ impl ModelHub {
                 filename: files[0].filename.clone(),
                 revision: revision.into(),
             };
-            models.push(RemoteModel::new(source, files, license.into())?);
+            models.push(RemoteModel::new(
+                source,
+                files,
+                license.clone(),
+                Some(source_url.clone()),
+            )?);
         }
         models.sort_by_key(|model| model.bytes);
         Ok(HubResults {
@@ -454,6 +485,139 @@ impl ModelHub {
             http_validator(response.headers()),
         ))
     }
+}
+
+fn repository_page(base: &Url, repository: &str, revision: &str, file: Option<&str>) -> Url {
+    let mut url = base.clone();
+    let mut path = url.path_segments_mut().unwrap();
+    path.pop_if_empty().extend(repository.split('/'));
+    match file {
+        Some(file) => {
+            path.extend(["blob", revision]).extend(file.split('/'));
+        }
+        None => {
+            path.extend(["tree", revision]);
+        }
+    }
+    drop(path);
+    url
+}
+
+fn repository_license(
+    base: &Url,
+    repository: &str,
+    revision: &str,
+    card: &Value,
+    files: &[Value],
+) -> LicenseDetails {
+    let label = |value: Option<&str>| {
+        value
+            .map(str::trim)
+            .filter(|name| {
+                !name.is_empty()
+                    && !name.eq_ignore_ascii_case("other")
+                    && !name.eq_ignore_ascii_case("unknown")
+                    && name.len() <= 128
+                    && !name.chars().any(char::is_control)
+            })
+            .map(String::from)
+    };
+    let identifier = label(card["license"].as_str());
+    let custom_name = label(card["license_name"].as_str());
+    let paths = files.iter().filter_map(|file| file["rfilename"].as_str());
+    let pinned_file = |file: &str| {
+        if file.split('/').any(|part| {
+            part.is_empty()
+                || part == "."
+                || part == ".."
+                || part.contains('\\')
+                || part.chars().any(char::is_control)
+        }) || [".gguf", ".safetensors", ".bin"]
+            .into_iter()
+            .any(|ext| file.to_ascii_lowercase().ends_with(ext))
+        {
+            return None;
+        }
+        paths
+            .clone()
+            .find(|path| *path == file)
+            .map(|path| repository_page(base, repository, revision, Some(path)).to_string())
+    };
+    let url = card["license_link"]
+        .as_str()
+        .and_then(|link| {
+            let link = link.trim();
+            match Url::parse(link) {
+                Ok(url) if is_hugging_face(&url) => {
+                    safe_license_url(link)?;
+                    let parts = decoded_segments(&url).ok()?;
+                    if parts.len() >= 5
+                        && parts[..2].join("/").eq_ignore_ascii_case(repository)
+                        && matches!(parts[2].as_str(), "blob" | "resolve")
+                    {
+                        pinned_file(&parts[4..].join("/"))
+                    } else {
+                        safe_license_url(link)
+                    }
+                }
+                Ok(_) => safe_license_url(link),
+                Err(_) => pinned_file(link.strip_prefix("./").unwrap_or(link)),
+            }
+        })
+        .or_else(|| {
+            [
+                "LICENSE",
+                "LICENSE.md",
+                "LICENSE.txt",
+                "COPYING",
+                "COPYING.md",
+            ]
+            .iter()
+            .find_map(|name| paths.clone().find(|path| path.eq_ignore_ascii_case(name)))
+            .and_then(pinned_file)
+        })
+        .or_else(
+            || match identifier.as_deref()?.to_ascii_lowercase().as_str() {
+                "apache-2.0" => Some("https://www.apache.org/licenses/LICENSE-2.0".into()),
+                "mit" => Some("https://spdx.org/licenses/MIT.html".into()),
+                "bsd-2-clause" => Some("https://spdx.org/licenses/BSD-2-Clause.html".into()),
+                "bsd-3-clause" => Some("https://spdx.org/licenses/BSD-3-Clause.html".into()),
+                _ => None,
+            },
+        );
+
+    if url.is_some()
+        && repository.eq_ignore_ascii_case("Qwen/Qwen2.5-3B-Instruct-GGUF")
+        && custom_name
+            .as_deref()
+            .is_some_and(|name| name.eq_ignore_ascii_case("qwen-research"))
+    {
+        return LicenseDetails {
+            label: "Qwen Research License".into(),
+            url,
+            note: Some(QWEN_RESEARCH_NOTE.into()),
+        };
+    }
+
+    LicenseDetails {
+        label: if url.is_some() {
+            identifier.or(custom_name).unwrap_or_default()
+        } else {
+            String::new()
+        },
+        url,
+        note: None,
+    }
+}
+
+pub fn safe_license_url(link: &str) -> Option<String> {
+    let url = Url::parse(link).ok()?;
+    (url.scheme() == "https"
+        && url.host_str().is_some()
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.query().is_none())
+    .then(|| url.to_string())
 }
 
 fn check_status(response: &reqwest::Response) -> Result<()> {
@@ -573,6 +737,61 @@ mod tests {
             .contains(&format!("/resolve/{}/", "b".repeat(40))));
         assert_ne!(result.models[0].id, result.models[1].id);
         assert_eq!(result.models[1].license, "apache-2.0");
+        assert_eq!(
+            result.models[1].license_url.as_deref(),
+            Some("https://www.apache.org/licenses/LICENSE-2.0")
+        );
+    }
+
+    #[test]
+    fn qwen_research_links_to_the_selected_revision_and_explains_restrictions() {
+        let hub = ModelHub::new(Client::new());
+        let repository = "Qwen/Qwen2.5-3B-Instruct-GGUF";
+        let revision = "7dabda4d13d513e3e842b20f0d435c732f172cbe";
+        let value = json!({"sha":revision,"cardData":{
+            "license":"other", "license_name":"qwen-research",
+            "license_link":format!("https://huggingface.co/{repository}/blob/main/LICENSE")
+        },"siblings":[{"rfilename":"LICENSE"},{"rfilename":"model.gguf","size":100} ]});
+        let result = hub.repository_results(repository, &value).unwrap();
+        let model = &result.models[0];
+        assert_eq!(model.license, "Qwen Research License");
+        assert_eq!(model.license_note.as_deref(), Some(QWEN_RESEARCH_NOTE));
+        assert_eq!(
+            model.license_url.as_deref(),
+            Some(format!("https://huggingface.co/{repository}/blob/{revision}/LICENSE").as_str())
+        );
+        assert_eq!(
+            model.source_url.as_deref(),
+            Some(format!("https://huggingface.co/{repository}/tree/{revision}").as_str())
+        );
+    }
+
+    #[test]
+    fn unresolved_terms_are_unknown_and_document_paths_are_pinned() {
+        let hub = ModelHub::new(Client::new());
+        let revision = "a".repeat(40);
+        let mut value = json!({"sha":revision,"cardData":{
+            "license":"other", "license_link":"https://example.com/license?token=private"
+        },"siblings":[{"rfilename":"model.gguf","size":100} ]});
+        let result = hub.repository_results("author/model", &value).unwrap();
+        assert!(result.models[0].license.is_empty());
+        assert!(result.models[0].license_url.is_none());
+
+        value["cardData"]["license_name"] = json!("Research terms");
+        value["cardData"]["license_link"] = json!("./docs/Terms.md");
+        value["siblings"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"rfilename":"docs/Terms.md"}));
+        let result = hub.repository_results("author/model", &value).unwrap();
+        assert_eq!(result.models[0].license, "Research terms");
+        assert_eq!(
+            result.models[0].license_url.as_deref(),
+            Some(
+                format!("https://huggingface.co/author/model/blob/{revision}/docs/Terms.md")
+                    .as_str()
+            )
+        );
     }
 
     #[test]
@@ -614,7 +833,8 @@ mod tests {
                 sha256: None
             },
             vec![file],
-            String::new(),
+            LicenseDetails::default(),
+            None,
         )
         .is_err());
     }

@@ -241,6 +241,62 @@ fn input_window(input: &str, cursor: usize, max_width: usize) -> (String, usize)
     (visible, input[start..cursor].width())
 }
 
+fn download_info_lines(
+    source: &str,
+    license: &str,
+    source_url: Option<&str>,
+    license_url: Option<&str>,
+    license_note: Option<&str>,
+    width: u16,
+) -> Vec<Line<'static>> {
+    let width = usize::from(width).max(1);
+    let source = if source.is_empty() {
+        "Source unknown".into()
+    } else {
+        format!("Source: {source}")
+    };
+    let license = license.trim();
+    let license = if license_url.is_none()
+        || license.is_empty()
+        || license.eq_ignore_ascii_case("other")
+        || license.eq_ignore_ascii_case("unknown")
+    {
+        "License unknown".into()
+    } else {
+        format!("License: {license}")
+    };
+    let mut lines = wrap(
+        &format!(
+            "{source}{}",
+            if source_url.is_some() {
+                " · S open source"
+            } else {
+                ""
+            }
+        ),
+        width,
+    );
+    lines.extend(wrap(
+        &format!(
+            "{license}{}",
+            if license_url.is_some() {
+                " · L open license"
+            } else {
+                ""
+            }
+        ),
+        width,
+    ));
+    if let Some(note) = license_note {
+        lines.extend(
+            wrap(note, width)
+                .into_iter()
+                .map(|line| line.style(Style::default().fg(Color::Yellow))),
+        );
+    }
+    lines
+}
+
 pub fn model_picker(f: &mut Frame, app: &App, area: Rect) {
     let mut items: Vec<ListItem> = Vec::new();
     items.push(ListItem::new(Line::from(vec![
@@ -275,9 +331,9 @@ pub fn model_picker(f: &mut Frame, app: &App, area: Rect) {
             let hint = if model.installed {
                 " (installed · Enter to load)".to_string()
             } else if model.recommended {
-                format!(" ({size:.2} GiB · {} · recommended)", model.license)
+                format!(" ({size:.2} GiB · recommended)")
             } else {
-                format!(" ({size:.2} GiB · {})", model.license)
+                format!(" ({size:.2} GiB)")
             };
             (model.display_name.as_str(), hint)
         } else {
@@ -288,11 +344,11 @@ pub fn model_picker(f: &mut Frame, app: &App, area: Rect) {
             style,
         ))));
     }
-    if let Some(model) = app
+    let selected_entry = app
         .selected_model
         .and_then(|index| app.models.get(index))
-        .and_then(|id| app.catalog_model(id))
-    {
+        .and_then(|id| app.catalog_model(id));
+    if let Some(model) = selected_entry {
         items.push(ListItem::new(Line::from(Span::styled(
             format!("  {}", model.description),
             Style::default().fg(Color::DarkGray),
@@ -356,20 +412,40 @@ pub fn model_picker(f: &mut Frame, app: &App, area: Rect) {
             Style::default().fg(Color::Yellow),
         ))));
     }
-    items.push(ListItem::new(Line::from(Span::styled(
-        "  ↑/↓ model · ←/→ context · Enter load · I install only · B browse · Delete model · U reset runtime",
-        Style::default().fg(Color::DarkGray),
-    ))));
-
-    let popup = List::new(items).block(
-        Block::default()
-            .borders(Borders::ALL)
-            .title(" models ")
-            .style(Style::default().bg(Color::Black)),
-    );
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .title(" models ")
+        .style(Style::default().bg(Color::Black));
+    let inner = block.inner(area);
     f.render_widget(ratatui::widgets::Clear, area);
+    f.render_widget(block, area);
+    let details = selected_entry
+        .map(|model| {
+            download_info_lines(
+                &model.source_label,
+                &model.license,
+                model.source_url.as_deref(),
+                model.license_url.as_deref(),
+                model.license_note.as_deref(),
+                inner.width,
+            )
+        })
+        .unwrap_or_default();
+    let rows = Layout::vertical([
+        Constraint::Min(1),
+        Constraint::Length(
+            details
+                .len()
+                .min(usize::from(inner.height.saturating_sub(3))) as u16,
+        ),
+        Constraint::Length(2),
+    ])
+    .split(inner);
     let mut state = ListState::default().with_selected(app.selected_model.map(|i| i + 1));
-    f.render_stateful_widget(popup, area, &mut state);
+    f.render_stateful_widget(List::new(items), rows[0], &mut state);
+    f.render_widget(Paragraph::new(details), rows[1]);
+    f.render_widget(Paragraph::new("↑/↓ model · ←/→ context · Enter load · I install only · B browse · Del remove · U reset runtime")
+        .style(Style::default().fg(Color::DarkGray)).wrap(Wrap { trim: true }), rows[2]);
 }
 
 pub fn model_browser(f: &mut Frame, browser: &crate::model_browser::ModelBrowser, area: Rect) {
@@ -380,12 +456,30 @@ pub fn model_browser(f: &mut Frame, browser: &crate::model_browser::ModelBrowser
         .style(Style::default().bg(Color::Black));
     let inner = block.inner(area);
     f.render_widget(block, area);
+    let details = browser
+        .selected_model()
+        .map(|model| {
+            download_info_lines(
+                &model.description,
+                &model.license,
+                model.source_url.as_deref(),
+                model.license_url.as_deref(),
+                model.license_note.as_deref(),
+                inner.width,
+            )
+        })
+        .unwrap_or_default();
     let rows = Layout::default()
         .direction(ratatui::layout::Direction::Vertical)
         .constraints([
             Constraint::Length(3),
             Constraint::Length(2),
             Constraint::Min(1),
+            Constraint::Length(
+                details
+                    .len()
+                    .min(usize::from(inner.height.saturating_sub(9))) as u16,
+            ),
             Constraint::Length(3),
         ])
         .split(inner);
@@ -461,8 +555,9 @@ pub fn model_browser(f: &mut Frame, browser: &crate::model_browser::ModelBrowser
         let mut state = ListState::default().with_selected(browser.selected);
         f.render_stateful_widget(list, rows[2], &mut state);
     }
+    f.render_widget(Paragraph::new(details), rows[3]);
     f.render_widget(Paragraph::new("Enter search/open/download · ↑/↓ choose · Tab edit search · Ctrl+U clear · Esc library\nDownloads stay on the laptop. GGUF metadata and memory fit are checked before loading.")
-        .style(Style::default().fg(Color::DarkGray)).wrap(Wrap { trim: true }), rows[3]);
+        .style(Style::default().fg(Color::DarkGray)).wrap(Wrap { trim: true }), rows[4]);
 }
 
 /// Device pool: what each machine can contribute, and whether it really can.
@@ -1034,6 +1129,18 @@ mod tests {
         let mut terminal = Terminal::new(TestBackend::new(100, 22)).unwrap();
         let mut app = App::new("http://localhost".into(), String::new());
         app.models = vec!["model".into()];
+        app.catalog = vec![crate::app::CatalogRow {
+            id: "model".into(),
+            display_name: "Example research model".into(),
+            source_label: "author/research-model".into(),
+            source_url: Some("https://huggingface.co/author/research-model".into()),
+            license: "Research License".into(),
+            license_url: Some(
+                "https://huggingface.co/author/research-model/blob/main/LICENSE".into(),
+            ),
+            license_note: Some("Noncommercial research or evaluation only.".into()),
+            ..Default::default()
+        }];
         app.selected_model = Some(0);
         app.context_tokens = 8192;
         app.preview = Some(localhostai_core::SplitPlan {
@@ -1069,6 +1176,10 @@ mod tests {
             "FITS CURRENT POOL",
             "25/28L",
             "install only",
+            "Source: author/research-model",
+            "License: Research License",
+            "L open license",
+            "Noncommercial research or evaluation only.",
         ] {
             assert!(
                 rendered.contains(expected),

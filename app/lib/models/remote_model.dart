@@ -1,3 +1,5 @@
+import 'model_download_info.dart';
+
 /// Model discovery metadata comes from the coordinator. Downloads and tokens
 /// stay on that machine; the phone sends only the chosen source back to it.
 class RemoteModel {
@@ -7,7 +9,7 @@ class RemoteModel {
     required this.bytes,
     required this.source,
     this.description = '',
-    this.license = '',
+    this.downloadInfo = const ModelDownloadInfo(),
     this.fileCount = 1,
   });
 
@@ -15,7 +17,7 @@ class RemoteModel {
   final String name;
   final int bytes;
   final String description;
-  final String license;
+  final ModelDownloadInfo downloadInfo;
   final int fileCount;
   final Map<String, dynamic> source;
 
@@ -27,7 +29,8 @@ class RemoteModel {
         name: value['display_name'] as String,
         bytes: (value['bytes'] as num).toInt(),
         description: value['description'] as String? ?? '',
-        license: value['license'] as String? ?? '',
+        downloadInfo: ModelDownloadInfo.fromJson(value,
+            fallbackSource: value['description'] as String? ?? ''),
         fileCount: (value['files'] as List?)?.length ?? 1,
         source: Map<String, dynamic>.from(value['source'] as Map),
       );

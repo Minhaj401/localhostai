@@ -42,6 +42,7 @@ enum UiEvent {
         request_id: u64,
         result: Result<localhostai_core::model_hub::HubResults>,
     },
+    ModelLinkFailed(String),
     Downloaded {
         operation_id: u64,
         result: Result<localhostai_core::ModelInfo>,
@@ -606,6 +607,9 @@ async fn event_loop(
             UiEvent::Workspace(update) => workspace::apply(&mut app, update),
             UiEvent::Paste(text) => app.paste(&text),
             UiEvent::Browse { request_id, result } => app.browser.apply(request_id, result),
+            UiEvent::ModelLinkFailed(url) => {
+                app.notice = Some(format!("Open in your browser: {url}"))
+            }
             UiEvent::Downloaded {
                 operation_id,
                 result,
@@ -880,6 +884,29 @@ async fn event_loop(
                                         .context("invalid model search response")
                                 });
                             let _ = tx.send(UiEvent::Browse { request_id, result });
+                        });
+                    }
+                    Action::OpenModelLink(link) => {
+                        let Some(url) = localhostai_core::model_hub::safe_license_url(&link) else {
+                            app.notice = Some("Invalid model link".into());
+                            continue;
+                        };
+                        let tx = tx.clone();
+                        tokio::task::spawn_blocking(move || {
+                            let opener = if cfg!(target_os = "macos") {
+                                "open"
+                            } else {
+                                "xdg-open"
+                            };
+                            let result = std::process::Command::new(opener)
+                                .arg(&url)
+                                .stdin(std::process::Stdio::null())
+                                .stdout(std::process::Stdio::null())
+                                .stderr(std::process::Stdio::null())
+                                .status();
+                            if !result.is_ok_and(|status| status.success()) {
+                                let _ = tx.send(UiEvent::ModelLinkFailed(url));
+                            }
                         });
                     }
                     Action::Download { source, name } => {

@@ -37,6 +37,8 @@ pub struct CatalogModel {
     pub kv_bytes_per_token: u64,
     pub license: &'static str,
     pub license_url: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub license_note: Option<&'static str>,
     pub recommended: bool,
 }
 
@@ -79,6 +81,7 @@ pub static CATALOG: &[CatalogModel] = &[
         kv_bytes_per_token: 24_576,
         license: "Apache-2.0",
         license_url: "https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/blob/9217f5db79a29953eb74d5343926648285ec7e67/LICENSE",
+        license_note: None,
         recommended: false,
     },
     CatalogModel {
@@ -94,6 +97,7 @@ pub static CATALOG: &[CatalogModel] = &[
         kv_bytes_per_token: 28_672,
         license: "Apache-2.0",
         license_url: "https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/blob/91cad51170dc346986eccefdc2dd33a9da36ead9/LICENSE",
+        license_note: None,
         recommended: true,
     },
     CatalogModel {
@@ -107,8 +111,9 @@ pub static CATALOG: &[CatalogModel] = &[
         params_b: 3.0,
         layers: 36,
         kv_bytes_per_token: 36_864,
-        license: "Qwen Research",
+        license: "Qwen Research License",
         license_url: "https://huggingface.co/Qwen/Qwen2.5-3B-Instruct-GGUF/blob/7dabda4d13d513e3e842b20f0d435c732f172cbe/LICENSE",
+        license_note: Some(crate::model_hub::QWEN_RESEARCH_NOTE),
         recommended: false,
     },
     CatalogModel {
@@ -124,6 +129,7 @@ pub static CATALOG: &[CatalogModel] = &[
         kv_bytes_per_token: 57_344,
         license: "Apache-2.0",
         license_url: "https://huggingface.co/Qwen/Qwen2.5-7B-Instruct-GGUF/blob/bb5d59e06d9551d752d08b292a50eb208b07ab1f/LICENSE",
+        license_note: None,
         recommended: false,
     },
     CatalogModel {
@@ -139,6 +145,7 @@ pub static CATALOG: &[CatalogModel] = &[
         kv_bytes_per_token: 57_344,
         license: "Apache-2.0",
         license_url: "https://huggingface.co/Qwen/Qwen2.5-Coder-7B-Instruct-GGUF/blob/13fb94bfda8c8cf22497dc57b78f391a9acb426a/LICENSE",
+        license_note: None,
         recommended: false,
     },
 ];
@@ -171,6 +178,30 @@ pub struct CatalogEntry<'a> {
     #[serde(flatten)]
     pub model: &'a CatalogModel,
     pub installed: bool,
+    pub source_label: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_url: Option<String>,
+}
+
+impl<'a> From<&'a CatalogModel> for CatalogEntry<'a> {
+    fn from(model: &'a CatalogModel) -> Self {
+        let (source, source_url) = model
+            .url
+            .split_once("/resolve/")
+            .and_then(|(repo, rest)| {
+                let (revision, _) = rest.split_once('/')?;
+                Some((repo, Some(format!("{repo}/tree/{revision}"))))
+            })
+            .unwrap_or(("", None));
+        Self {
+            model,
+            installed: model.installed(),
+            source_label: source
+                .strip_prefix("https://huggingface.co/")
+                .unwrap_or(source),
+            source_url,
+        }
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -210,6 +241,10 @@ pub struct CustomEntry {
     pub description: String,
     pub bytes: u64,
     pub license: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub license_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub license_note: Option<String>,
     pub installed: bool,
     pub custom: bool,
 }
@@ -329,13 +364,7 @@ impl Managed {
             runtime_ready: Toolchain::managed().is_some() || Toolchain::explicit().is_some(),
             runtime_version: RUNTIME_VERSION,
             status,
-            catalog: CATALOG
-                .iter()
-                .map(|model| CatalogEntry {
-                    model,
-                    installed: model.installed(),
-                })
-                .collect(),
+            catalog: CATALOG.iter().map(CatalogEntry::from).collect(),
             custom: self
                 .custom_records()
                 .into_iter()
@@ -346,6 +375,12 @@ impl Managed {
                     description: record.model.description,
                     bytes: record.model.bytes,
                     license: record.model.license,
+                    license_url: record
+                        .model
+                        .license_url
+                        .as_deref()
+                        .and_then(crate::model_hub::safe_license_url),
+                    license_note: record.model.license_note,
                     custom: true,
                 })
                 .collect(),
@@ -1625,6 +1660,9 @@ mod tests {
                 display_name: "My chosen model Q4_K_M".into(),
                 description: "A model outside the starter catalog".into(),
                 license: String::new(),
+                source_url: None,
+                license_url: None,
+                license_note: None,
                 bytes: body.len() as u64,
                 source: ModelSource::Url {
                     url: url.into(),

@@ -893,7 +893,13 @@ Content-Type: application/json
 ```
 
 The response contains `repositories`, `models`, and optional `repository`.
-Each model includes its source, byte size, published license, and file list.
+Each model includes its source, byte size, and file list. When available it also
+includes the published license, a link to the terms, and the source repository
+at the chosen commit. The terminal shows the selected model's details and uses
+**S** and **L** to open the source and license when links are available. Android
+places **View source** and **Read license** beside the download details.
+Unidentified terms are shown as **License unknown**. Qwen 2.5 3B is labeled for
+noncommercial research or evaluation only.
 An empty search returns popular GGUF repositories; search results show up to
 40 repositories, and an exact repository can always be opened directly.
 

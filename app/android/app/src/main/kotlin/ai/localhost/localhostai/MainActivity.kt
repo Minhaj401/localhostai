@@ -30,6 +30,22 @@ class MainActivity : FlutterActivity() {
         WorkerKeepAliveService.onStop = workerStopCallback
         channel.setMethodCallHandler { call, result ->
                 when (call.method) {
+                    "openModelLink" -> {
+                        val link = call.argument<String>("url")
+                        val uri = link?.let { runCatching { java.net.URI(it) }.getOrNull() }
+                        if (uri == null || uri.scheme != "https" || uri.host.isNullOrBlank() ||
+                            uri.rawUserInfo != null || uri.rawQuery != null) {
+                            result.error("invalid_model_link", "Expected an HTTPS model link", null)
+                        } else {
+                            try {
+                                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(uri.toString()))
+                                    .addCategory(Intent.CATEGORY_BROWSABLE))
+                                result.success(true)
+                            } catch (error: Exception) {
+                                result.error("open_model_link_failed", error.message, null)
+                            }
+                        }
+                    }
                     "exportConversation" -> {
                         val content = call.argument<String>("content")
                         val name = call.argument<String>("filename")

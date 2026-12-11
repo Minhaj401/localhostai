@@ -1,7 +1,7 @@
 //! Keyboard state for online model discovery, separate from the chat draft.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use localhostai_core::model_hub::{HubResults, ModelSource};
+use localhostai_core::model_hub::{HubResults, ModelSource, RemoteModel};
 use unicode_segmentation::UnicodeSegmentation;
 
 #[derive(Default)]
@@ -18,6 +18,7 @@ pub struct ModelBrowser {
 
 pub enum BrowserAction {
     None,
+    OpenLink(String),
     Search { request_id: u64, query: String },
     Download { source: ModelSource, name: String },
 }
@@ -25,6 +26,13 @@ pub enum BrowserAction {
 impl ModelBrowser {
     pub fn rows(&self) -> usize {
         self.results.repositories.len() + self.results.models.len()
+    }
+
+    pub fn selected_model(&self) -> Option<&RemoteModel> {
+        self.results.models.get(
+            self.selected?
+                .checked_sub(self.results.repositories.len())?,
+        )
     }
 
     fn edited(&mut self) {
@@ -92,16 +100,28 @@ impl ModelBrowser {
                         .selected
                         .map(|i| (i + 1).min(self.rows().saturating_sub(1)))
                 }
+                KeyCode::Char('l' | 'L' | 's' | 'S')
+                    if !key
+                        .modifiers
+                        .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
+                {
+                    if let Some(model) = self.selected_model() {
+                        let link = if matches!(key.code, KeyCode::Char('l' | 'L')) {
+                            &model.license_url
+                        } else {
+                            &model.source_url
+                        };
+                        if let Some(link) = link {
+                            return BrowserAction::OpenLink(link.clone());
+                        }
+                    }
+                }
                 KeyCode::Enter => {
                     if let Some(index) = self.selected {
                         if let Some(repo) = self.results.repositories.get(index) {
                             return self.search(repo.id.clone());
                         }
-                        if let Some(model) = self
-                            .results
-                            .models
-                            .get(index.saturating_sub(self.results.repositories.len()))
-                        {
+                        if let Some(model) = self.selected_model() {
                             if can_download {
                                 return BrowserAction::Download {
                                     source: model.source.clone(),

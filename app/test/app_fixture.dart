@@ -52,6 +52,10 @@ class AppFixture {
     'description': 'example/new-model',
     'bytes': 1234567890,
     'license': 'apache-2.0',
+    'license_url':
+        'https://huggingface.co/example/new-model/blob/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/LICENSE',
+    'source_url':
+        'https://huggingface.co/example/new-model/tree/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
     'files': [
       {'filename': 'community.Q4_K_M.gguf'}
     ],

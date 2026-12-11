@@ -9,6 +9,7 @@ import '../../widgets/app_card.dart';
 import '../../widgets/buttons.dart';
 import '../../widgets/common.dart';
 import '../connection/connection_controller.dart';
+import 'model_download_details.dart';
 
 class ModelBrowserPage extends ConsumerStatefulWidget {
   const ModelBrowserPage({super.key});
@@ -117,14 +118,8 @@ class _ModelBrowserPageState extends ConsumerState<ModelBrowserPage> {
                         const SizedBox(height: 8),
                         Text('${model.sizeLabel} / ${model.fileCount} file(s)',
                             style: mono(14)),
-                        if (model.description.isNotEmpty) ...[
-                          const SizedBox(height: 8),
-                          Text(model.description),
-                        ],
-                        if (model.license.isNotEmpty) ...[
-                          const SizedBox(height: 8),
-                          Text(model.license, style: mono(12)),
-                        ],
+                        const SizedBox(height: 12),
+                        ModelDownloadDetails(model.downloadInfo),
                         const SizedBox(height: 16),
                         SecondaryButton(
                             label: 'Download GGUF',
