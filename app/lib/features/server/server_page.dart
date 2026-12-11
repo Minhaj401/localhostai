@@ -180,13 +180,6 @@ class ServerPage extends ConsumerWidget {
                                     icon:
                                         const Icon(LucideIcons.link, size: 16),
                                     label: const Text('Pairing')),
-                                TextButton.icon(
-                                    onPressed: node.operationBusy
-                                        ? null
-                                        : () => context.push('/nearby'),
-                                    icon:
-                                        const Icon(LucideIcons.wifi, size: 16),
-                                    label: const Text('Nearby laptops')),
                                 if (node.client != null && !running)
                                   TextButton.icon(
                                       onPressed: node.operationBusy
